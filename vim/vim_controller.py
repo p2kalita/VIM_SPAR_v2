@@ -615,7 +615,25 @@ def register_routes(app):
 
         if request.method == 'POST':
 
+            from vim.extraction.due_date import MAX_TERM_DAYS, MIN_TERM_DAYS
+
+            raw_term = (request.form.get('payment_term_days') or '').strip()
+            term_days = None
+            if raw_term:
+                try:
+                    term_days = int(raw_term)
+                except ValueError:
+                    term_days = -1
+                if not MIN_TERM_DAYS <= term_days <= MAX_TERM_DAYS:
+                    flash(
+                        f"Payment term must be a whole number of days from "
+                        f"{MIN_TERM_DAYS} to {MAX_TERM_DAYS}.",
+                        "danger",
+                    )
+                    return render_template('vim_admin_vendor_edit.html', vendor=vendor)
+
             try:
+                vendor.PaymentTermDays = term_days
                 vendor.VendorName = request.form['vendor_name']
                 vendor.GSTNumber = request.form['gst_number']
                 vendor.Address = request.form['address']
@@ -1158,6 +1176,9 @@ def register_routes(app):
                 logger.warning("[UPLOAD] No files staged successfully")
                 return redirect(url_for('admin_invoice_upload'))
 
+            from vim.extraction.receipts import SOURCE_UPLOAD, record_receipts
+
+            record_receipts([p for p, _ in staged], source=SOURCE_UPLOAD)
             job_id = jobs.create_job(staged)
             logger.info("[UPLOAD] Created extraction job '%s' for %d staged file(s)", job_id, len(staged))
             jobs.start_job(current_app._get_current_object(), job_id, staged)
@@ -2530,6 +2551,12 @@ def register_routes(app):
 
         if 'payment_terms' in data:
             inv.PaymentTerms = str(data['payment_terms']).strip()
+
+        # Either edit can change the term days, so recompute after both.
+        if 'payment_terms' in data or ('due_date' in data and data['due_date']):
+            from vim.extraction.due_date import apply_due_date
+
+            apply_due_date(inv)
 
         if 'po_number' in data and data['po_number']:
             inv.PONumber = str(data['po_number']).strip()
