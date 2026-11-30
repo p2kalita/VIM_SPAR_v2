@@ -94,12 +94,11 @@ def create_app():
 
         # create_all() does not alter tables that already exist, so columns
         # added to the models later have to be applied to the existing file.
-        try:
-            from vim_database.migrate import sync_columns
- 
-            sync_columns()
-        except Exception as e:
-            logger.error("schema migration FAILED: %s", e)
+        # Then fill received / calculated due dates on existing invoices.
+        # Both steps log their own failures and never stop startup.
+        from vim_database.migrate import run_startup_migrations
+
+        run_startup_migrations()
 
         # ---------------------------------------------
         # LOAD API KEYS

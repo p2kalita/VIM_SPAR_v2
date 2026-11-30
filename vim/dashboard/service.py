@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import joinedload
 
 from vim.timezone import get_ist_now
@@ -97,8 +97,103 @@ def _status_counts_from_rows(status_rows):
     return status_counts
 
 
-def _due_bucket(inv, today):
-    days = (today - inv.DueDate).days
+def _effective_due():
+    """
+    SQL: the calculated due date, or the printed one (when real) for invoices
+    that have no calculated date. NULL when neither exists, so comparisons
+    against it leave those invoices out.
+    """
+    printed = case((Invoice.DueDate >= _MIN_REAL_DATE, Invoice.DueDate), else_=None)
+    return func.coalesce(Invoice.CalculatedDueDate, printed)
+
+
+def _printed_due(inv):
+    return inv.DueDate if inv.DueDate and inv.DueDate >= _MIN_REAL_DATE else None
+
+
+def _effective_due_of(inv):
+    return inv.CalculatedDueDate or _printed_due(inv)
+
+
+def _term_label(inv):
+    days = inv.PaymentTermDays
+    if inv.PaymentTermSource == "dates":
+        return f"invoice dates · {days}d"
+    if inv.PaymentTermSource == "invoice":
+        return f"invoice terms · {inv.PaymentTerms}"
+    if inv.PaymentTermSource == "vendor":
+        return f"vendor terms · {days}d"
+    if inv.PaymentTermSource == "default":
+        return f"default · {days}d"
+    return None
+
+
+def _mismatch(calculated, printed, source=None):
+    if not calculated or not printed or calculated == printed:
+        return None
+    diff = (calculated - printed).days
+    n = abs(diff)
+    direction = "later" if diff > 0 else "earlier"
+    days = f"{n} day{'s' if n != 1 else ''}"
+    if source == "dates":
+        # Term days came from the printed dates, so calculated - printed is
+        # exactly received - invoice date: say that, not "later than printed".
+        label = f"received {days} {'after' if diff > 0 else 'before'} invoice date"
+    else:
+        label = f"{days} {direction} than printed"
+    return {"days": n, "direction": direction, "label": label}
+
+
+def _due_row(inv, today):
+    calculated = inv.CalculatedDueDate
+    printed = _printed_due(inv)
+    when, bucket = _due_bucket(_effective_due_of(inv), today)
+    return {
+        "invoice_id": inv.InvoiceID,
+        "invoice_number": inv.InvoiceNumber or f"INV-{inv.InvoiceID}",
+        "vendor": inv.vendor.VendorName if inv.vendor else "—",
+        "due_date": _effective_due_of(inv).strftime("%d-%b-%Y"),
+        "calculated_due": calculated.strftime("%d-%b-%Y") if calculated else None,
+        "printed_due": printed.strftime("%d-%b-%Y") if printed else None,
+        "term_label": _term_label(inv) if calculated else None,
+        "mismatch": _mismatch(calculated, printed, inv.PaymentTermSource),
+        "amount": _decimal_to_float(inv.InvoiceAmount),
+        "currency": inv.Currency or "",
+        "when": when,
+        "bucket": bucket,
+    }
+
+
+_AGE_BANDS = (
+    ("1-30", 1, 30),
+    ("31-60", 31, 60),
+    ("61-90", 61, 90),
+    ("90+", 91, None),
+)
+
+
+def _due_summary(rows):
+    """Heading numbers for the Due dates window, from the rows it lists."""
+    overdue = [r for r in rows if r["bucket"] == "overdue"]
+    bands = []
+    for label, low, high in _AGE_BANDS:
+        count = sum(
+            1 for r in overdue
+            if r["days_overdue"] >= low and (high is None or r["days_overdue"] <= high)
+        )
+        bands.append({"label": label, "count": count})
+    return {
+        "total": len(rows),
+        "overdue": len(overdue),
+        "overdue_value": sum(r["amount"] for r in overdue),
+        "due_week": sum(1 for r in rows if r["bucket"] != "overdue" and r["days_left"] <= 7),
+        "later": sum(1 for r in rows if r["bucket"] != "overdue" and r["days_left"] > 7),
+        "bands": bands,
+    }
+
+
+def _due_bucket(due, today):
+    days = (today - due).days
     if days > 0:
         when = f"{days} day{'s' if days != 1 else ''} overdue"
         bucket = "overdue"
@@ -116,7 +211,7 @@ def _apply_view(query, view, now, vendor_id, approver):
     today = now.date()
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     week_start = now - timedelta(days=7)
-    real_due = Invoice.DueDate >= _MIN_REAL_DATE
+    effective_due = _effective_due()
     open_invoices = _is_open_invoice()
 
     if view == "pending":
@@ -126,7 +221,7 @@ def _apply_view(query, view, now, vendor_id, approver):
     if view == "rejected":
         return query.filter(func.lower(Invoice.InvoiceStatus).in_(_REJECTED_STATUSES))
     if view == "overdue":
-        return query.filter(real_due, Invoice.DueDate < today, open_invoices)
+        return query.filter(effective_due < today, open_invoices)
     if view == "month":
         return query.filter(
             Invoice.InvoiceDate >= month_start.date(),
@@ -201,21 +296,20 @@ def get_dashboard_metrics(view="all", vendor_id=None, approver=None):
 
     today = now.date()
     week_end = today + timedelta(days=7)
-    real_due = Invoice.DueDate >= _MIN_REAL_DATE
+    effective_due = _effective_due()
     open_invoices = _is_open_invoice()
 
     overdue_count = Invoice.query.filter(
-        real_due, Invoice.DueDate < today, open_invoices,
+        effective_due < today, open_invoices,
     ).count()
     overdue_value = _decimal_to_float(
-        Invoice.query.filter(real_due, Invoice.DueDate < today, open_invoices)
+        Invoice.query.filter(effective_due < today, open_invoices)
         .with_entities(func.coalesce(func.sum(Invoice.InvoiceAmount), 0))
         .scalar()
     )
     due_this_week = Invoice.query.filter(
-        real_due,
-        Invoice.DueDate >= today,
-        Invoice.DueDate <= week_end,
+        effective_due >= today,
+        effective_due <= week_end,
         open_invoices,
     ).count()
     missing_due_date = Invoice.query.filter(Invoice.DueDate < _MIN_REAL_DATE).count()
@@ -278,29 +372,20 @@ def get_dashboard_metrics(view="all", vendor_id=None, approver=None):
     )
     status_counts = _status_counts_from_rows(scoped_status_rows) if view != "held" else {}
 
+    # Due dates window: every open in-scope invoice with a due date, earliest
+    # first (overdue on top), no row cap. Replaces the 40-row "Due soon" list.
     due_query = _in_scope(
         Invoice.query.options(joinedload(Invoice.vendor))
-        .filter(real_due, Invoice.DueDate <= week_end, open_invoices)
-    ).order_by(Invoice.DueDate.asc())
-    if view == "overdue":
-        due_query = _in_scope(
-            Invoice.query.options(joinedload(Invoice.vendor))
-            .filter(real_due, Invoice.DueDate < today, open_invoices)
-        ).order_by(Invoice.DueDate.asc())
-    due_dates = []
+        .filter(effective_due.isnot(None), open_invoices)
+    ).order_by(effective_due.asc(), Invoice.InvoiceID.asc())
+    due_rows = []
     if view != "held":
-        for inv in due_query.limit(40).all():
-            when, bucket = _due_bucket(inv, today)
-            due_dates.append({
-                "invoice_id": inv.InvoiceID,
-                "invoice_number": inv.InvoiceNumber or f"INV-{inv.InvoiceID}",
-                "vendor": inv.vendor.VendorName if inv.vendor else "—",
-                "due_date": inv.DueDate.strftime("%d-%b-%Y"),
-                "amount": _decimal_to_float(inv.InvoiceAmount),
-                "currency": inv.Currency or "",
-                "when": when,
-                "bucket": bucket,
-            })
+        for inv in due_query.all():
+            row = _due_row(inv, today)
+            days = (today - _effective_due_of(inv)).days
+            row["days_overdue"] = max(days, 0)
+            row["days_left"] = max(-days, 0)
+            due_rows.append(row)
 
     pending_rows = (
         Approval.query.options(
@@ -440,7 +525,8 @@ def get_dashboard_metrics(view="all", vendor_id=None, approver=None):
         "top_vendors": top_vendors,
         "aging": aging,
         "approver_queue": approver_queue,
-        "due_dates": due_dates,
+        "due_rows": due_rows,
+        "due_summary": _due_summary(due_rows),
         "invoice_rows": invoice_rows,
         "held_rows": held_rows,
     }

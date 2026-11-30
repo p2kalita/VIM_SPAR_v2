@@ -995,6 +995,37 @@ a.intel-vendor-row.is-active {
 .intel-when.overdue { color: var(--rose); }
 .intel-when.today { color: #c2410c; }
 .intel-amt { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 0.86rem; color: var(--ink-2); text-align: right; }
+/* Overdue window: every overdue invoice, scrollable when long */
+.overdue-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.overdue-total { color: var(--rose); font-weight: 750; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.due-counts { color: var(--muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.overdue-bands { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 10px; }
+.overdue-bands-label { color: var(--rose); font-weight: 750; font-size: 0.76rem; margin-right: 2px; }
+.overdue-band {
+  padding: 2px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+.overdue-band b { margin-left: 4px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.overdue-band.has { border-color: #fecdd3; background: #fff1f2; }
+.overdue-band.has b { color: var(--rose); }
+.overdue-list { max-height: 520px; overflow-y: auto; overflow-x: hidden; }
+
+/* Calculated due date (prominent) vs printed due date (muted) */
+.due-calc { color: var(--ink); font-weight: 750; }
+.due-printed { color: var(--muted); font-size: 0.72rem; margin-top: 2px; opacity: 0.85; }
+.due-mismatch {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 99px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  opacity: 1;
+}
 
 .intel-split {
   display: grid;

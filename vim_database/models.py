@@ -49,7 +49,11 @@ class Vendor(db.Model):
     VATNumber = db.Column(db.String(50))
     PostalCode = db.Column(db.String(20))
     CountryCode = db.Column(db.String(10))
- 
+
+    # Contracted payment term in days, used when an invoice prints no
+    # readable terms. NULL means "not set": the 30-day default applies.
+    PaymentTermDays = db.Column(db.Integer, default=30)
+
     # Relationships
     users = db.relationship("User", back_populates="vendor", lazy=True)
     purchase_orders = db.relationship("PurchaseOrder", back_populates="vendor", lazy=True)
@@ -150,7 +154,15 @@ class Invoice(db.Model):
     BankKey = db.Column(db.String(50))
     IBAN = db.Column(db.String(50))
     IFSCCode = db.Column(db.String(20))
- 
+
+    # Calculated due date = ReceivedDate + PaymentTermDays. DueDate above
+    # stays the date printed on the invoice. See vim/extraction/due_date.py.
+    ReceivedDate = db.Column(db.Date)
+    ReceivedSource = db.Column(db.String(10))      # gmail | upload
+    PaymentTermDays = db.Column(db.Integer)
+    PaymentTermSource = db.Column(db.String(10))   # invoice | vendor | default
+    CalculatedDueDate = db.Column(db.Date)
+
     # Relationships
     vendor = db.relationship("Vendor", back_populates="invoices")
  
@@ -628,6 +640,26 @@ class RejectedDocument(db.Model):
  
     def __repr__(self):
         return f"<RejectedDocument {self.RejectionID} {self.Reason}>"
+
+
+# -------------------------------
+# DocumentReceipt
+# When a staged file reached us, written the moment it is staged. Keyed by
+# stored file name so the date survives holds, approvals and re-extraction,
+# which all reach the invoice long after the email or upload request is gone.
+# -------------------------------
+class DocumentReceipt(db.Model):
+    __tablename__ = "document_receipt"
+
+    ReceiptID = db.Column(db.Integer, primary_key=True)
+    StoredFileName = db.Column(db.String(255), nullable=False, unique=True, index=True)
+    ReceivedAt = db.Column(db.DateTime, nullable=False)   # naive IST
+    Source = db.Column(db.String(10), nullable=False)     # gmail | upload
+    GmailMessageId = db.Column(db.String(64))
+    CreatedDate = db.Column(db.DateTime, default=get_ist_now)
+
+    def __repr__(self):
+        return f"<DocumentReceipt {self.StoredFileName} {self.Source}>"
 
 
 # -------------------------------

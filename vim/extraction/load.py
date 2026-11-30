@@ -132,6 +132,26 @@ def _upsert_ocr_extraction(document: InvoiceDocument, record: dict) -> None:
     ocr.ExtractionStatus = _extraction_status(record)
  
  
+def _set_received_and_due(invoice: Invoice, vendor: Vendor, file_path: str) -> None:
+    """
+    Fill the received date once (from the staging receipt, else now as an
+    upload), then recompute term days and the calculated due date.
+    """
+    from vim.extraction.due_date import apply_due_date
+    from vim.extraction.receipts import SOURCE_UPLOAD, find_receipt
+    from vim.timezone import get_ist_now
+
+    if invoice.ReceivedDate is None:
+        receipt = find_receipt(file_path)
+        if receipt is not None:
+            invoice.ReceivedDate = receipt.ReceivedAt.date()
+            invoice.ReceivedSource = receipt.Source
+        else:
+            invoice.ReceivedDate = get_ist_now().date()
+            invoice.ReceivedSource = SOURCE_UPLOAD
+    apply_due_date(invoice, vendor)
+
+
 def insert_record(record: dict) -> Invoice:
     """Insert or update invoice data from an enriched extraction record."""
     file_name = record.get("file_name")
@@ -212,7 +232,9 @@ def insert_record(record: dict) -> Invoice:
         )
         db.session.add(document)
         db.session.flush()
- 
+
+    _set_received_and_due(invoice, vendor, storage_path)
+
     document.FileType = Path(file_name or "").suffix.lstrip(".").upper()
     document.StoragePath = record.get("file_path") or ""
  

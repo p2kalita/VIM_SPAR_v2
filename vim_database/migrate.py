@@ -68,3 +68,123 @@ def sync_columns(verbose: bool = True) -> tuple[list[str], list[str]]:
         )
 
     return added, skipped
+
+
+# --------------------------------------------------------------------------
+# Calculated due date backfill (change: add-calculated-due-date)
+# --------------------------------------------------------------------------
+_BACKFILL_BATCH = 200
+
+
+def backfill_due_dates(added: list[str] | tuple = ()) -> int:
+    """
+    Give existing invoices a received date and calculated due date.
+
+    Vendors get the 30-day default only on the start that created
+    vendor.PaymentTermDays, so an admin clearing the field later is kept.
+    Invoices are touched only while ReceivedDate is NULL, so a second run
+    changes nothing. Returns the number of invoices filled.
+    """
+    from sqlalchemy import func
+
+    from vim.extraction.due_date import DEFAULT_TERM_DAYS, apply_due_date, gmail_ms_to_ist
+    from vim.extraction.receipts import SOURCE_GMAIL, SOURCE_UPLOAD
+    from vim.gmail_tracking.models import GmailIngestedAttachment
+    from vim_database.models import GmailIngestedMessage, Invoice, InvoiceDocument, Vendor
+
+    if "vendor.PaymentTermDays" in added:
+        count = Vendor.query.filter(Vendor.PaymentTermDays.is_(None)).update(
+            {Vendor.PaymentTermDays: DEFAULT_TERM_DAYS}, synchronize_session=False
+        )
+        db.session.commit()
+        logger.info("[MIGRATE] Set %d vendor(s) to the %d-day default term", count, DEFAULT_TERM_DAYS)
+
+    _recompute_from_printed_dates()
+
+    pending = Invoice.query.filter(Invoice.ReceivedDate.is_(None)).all()
+    if not pending:
+        return 0
+    ids = [inv.InvoiceID for inv in pending]
+
+    # Earliest linked Gmail arrival per invoice (InternalDateMs is a string).
+    gmail_ms: dict[int, int] = {}
+    for invoice_id, ms in (
+        db.session.query(GmailIngestedAttachment.CapturedInvoiceID, GmailIngestedMessage.InternalDateMs)
+        .join(GmailIngestedMessage, GmailIngestedMessage.IngestID == GmailIngestedAttachment.IngestID)
+        .filter(GmailIngestedAttachment.CapturedInvoiceID.in_(ids))
+        .all()
+    ):
+        try:
+            value = int(ms or 0)
+        except ValueError:
+            continue
+        if value and (invoice_id not in gmail_ms or value < gmail_ms[invoice_id]):
+            gmail_ms[invoice_id] = value
+
+    uploaded = dict(
+        db.session.query(InvoiceDocument.InvoiceID, func.min(InvoiceDocument.UploadDate))
+        .filter(InvoiceDocument.InvoiceID.in_(ids))
+        .group_by(InvoiceDocument.InvoiceID)
+        .all()
+    )
+
+    filled = 0
+    for i, inv in enumerate(pending, start=1):
+        if inv.InvoiceID in gmail_ms:
+            inv.ReceivedDate = gmail_ms_to_ist(gmail_ms[inv.InvoiceID]).date()
+            inv.ReceivedSource = SOURCE_GMAIL
+        elif uploaded.get(inv.InvoiceID) is not None:
+            inv.ReceivedDate = uploaded[inv.InvoiceID].date()
+            inv.ReceivedSource = SOURCE_UPLOAD
+        else:
+            continue
+        apply_due_date(inv)
+        filled += 1
+        if i % _BACKFILL_BATCH == 0:
+            db.session.commit()
+    db.session.commit()
+    logger.info("[MIGRATE] Backfilled received/calculated due date on %d invoice(s)", filled)
+    return filled
+
+
+def _recompute_from_printed_dates() -> int:
+    """
+    Rows saved before printed dates became the first term source keep their
+    old source. Recompute those whose printed dates are usable. Safe on every
+    start: such rows depend only on the invoice's own dates, never on the
+    vendor master, so vendor-term edits still do not reach existing invoices.
+    """
+    from sqlalchemy import or_
+
+    from vim.extraction.due_date import SOURCE_DATES, apply_due_date, terms_from_dates
+    from vim_database.models import Invoice
+
+    candidates = Invoice.query.filter(
+        Invoice.ReceivedDate.isnot(None),
+        or_(Invoice.PaymentTermSource.is_(None), Invoice.PaymentTermSource != SOURCE_DATES),
+    ).all()
+    changed = 0
+    for inv in candidates:
+        if terms_from_dates(inv.InvoiceDate, inv.DueDate) is None:
+            continue
+        apply_due_date(inv)
+        changed += 1
+    if changed:
+        db.session.commit()
+        logger.info("[MIGRATE] Recomputed %d invoice(s) from printed dates", changed)
+    return changed
+
+
+def run_startup_migrations() -> None:
+    """Column sync then due-date backfill. Each step logs and never stops startup."""
+    added: list[str] = []
+    try:
+        added, _skipped = sync_columns()
+    except Exception as e:
+        db.session.rollback()
+        logger.error("schema migration FAILED: %s", e)
+    try:
+        backfill_due_dates(added)
+    except Exception as e:
+        db.session.rollback()
+        logger.error("due date backfill FAILED: %s", e)

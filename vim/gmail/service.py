@@ -429,6 +429,8 @@ def sync_inbox(app) -> dict:
 
 def _sync_inbox_locked(app, summary: dict) -> dict:
     from vim.extraction import jobs
+    from vim.extraction.due_date import gmail_ms_to_ist
+    from vim.extraction.receipts import SOURCE_GMAIL, record_receipts
     from vim.extraction.service import stage_bytes
 
     row = get_account()
@@ -543,6 +545,13 @@ def _sync_inbox_locked(app, summary: dict) -> dict:
                 summary["errors"] += 1
                 continue
 
+            # Before the job starts, so the invoice finds its received date.
+            record_receipts(
+                [p for p, _ in staged],
+                source=SOURCE_GMAIL,
+                received_at=gmail_ms_to_ist(internal_ms),
+                gmail_message_id=message_id,
+            )
             job_id = jobs.create_job(staged)
             jobs.start_job(app, job_id, staged)
             _record_ingest(

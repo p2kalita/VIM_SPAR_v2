@@ -209,17 +209,41 @@
     {% endif %}
 </section>
 
-<section class="intel-panel intel-wide">
-    <h3>Due soon</h3>
-    <p class="hint">Open invoices that are overdue or due within 7 days. Click to view the document.</p>
-    {% if metrics.due_dates %}
-    <div class="intel-list">
-        {% for row in metrics.due_dates %}
+{% set ds = metrics.due_summary %}
+<section class="intel-panel intel-wide overdue-window" id="due-window">
+    <div class="overdue-head">
+        <h3>Due dates</h3>
+        {% if ds.total %}
+        <span class="due-counts">
+            {% if ds.overdue %}<span class="overdue-total">{{ ds.overdue }} overdue · {{ "{:,.2f}".format(ds.overdue_value) }} open value</span> · {% endif %}{{ ds.due_week }} due in 7 days · {{ ds.later }} later
+        </span>
+        {% endif %}
+    </div>
+    <p class="hint">Every open invoice with a due date in this filter, earliest first. Due date = email received date + payment terms (invoice dates, else invoice terms, else vendor terms, else 30 days); the printed date is shown underneath. Click to view the document.</p>
+    {% if metrics.due_rows %}
+    {% if ds.overdue %}
+    <div class="overdue-bands">
+        <span class="overdue-bands-label">Overdue</span>
+        {% for band in ds.bands %}
+        <span class="overdue-band{% if band.count %} has{% endif %}">{{ band.label }} days <b>{{ band.count }}</b></span>
+        {% endfor %}
+    </div>
+    {% endif %}
+    <div class="intel-list overdue-list">
+        {% for row in metrics.due_rows %}
         <a class="intel-item" href="{{ url_for('admin_invoice_view', invoice_id=row.invoice_id) }}" target="_blank" rel="noopener">
             <i class="intel-rail {{ row.bucket }}"></i>
             <div>
                 <div class="intel-item-title intel-link">{{ row.invoice_number }}</div>
-                <div class="intel-item-sub">{{ row.vendor }} · {{ row.due_date }}</div>
+                {% if row.calculated_due %}
+                <div class="intel-item-sub">{{ row.vendor }} · <strong class="due-calc">Due {{ row.calculated_due }}</strong>{% if row.term_label %} · {{ row.term_label }}{% endif %}</div>
+                <div class="due-printed">
+                    {% if row.printed_due %}printed {{ row.printed_due }}{% else %}not on invoice{% endif %}
+                    {% if row.mismatch %}<span class="due-mismatch" title="Calculated and printed due dates differ">! {{ row.mismatch.label }}</span>{% endif %}
+                </div>
+                {% else %}
+                <div class="intel-item-sub">{{ row.vendor }} · Due {{ row.printed_due }} <span class="due-printed">(printed)</span></div>
+                {% endif %}
             </div>
             <div class="intel-when {{ row.bucket }}">{{ row.when }}</div>
             <div class="intel-amt">{{ row.currency }} {{ "{:,.2f}".format(row.amount) }}</div>
@@ -227,7 +251,7 @@
         {% endfor %}
     </div>
     {% else %}
-    <p class="empty-state">No overdue invoices or invoices due in the next 7 days in this filter.</p>
+    <p class="empty-state">No due dates to show in this filter.</p>
     {% endif %}
 </section>
 
