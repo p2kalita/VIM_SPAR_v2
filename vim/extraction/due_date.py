@@ -95,6 +95,23 @@ def gmail_ms_to_ist(ms) -> datetime | None:
     return utc.astimezone(IST).replace(tzinfo=None)
 
 
+def graph_iso_to_ist(value) -> datetime | None:
+    """Microsoft Graph receivedDateTime (ISO-8601, UTC) to a naive IST datetime.
+
+    Accepts '2026-11-30T20:00:00Z', fractional seconds and '+00:00' offsets.
+    A value without an offset is read as UTC. Empty or unparseable -> None.
+    """
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(IST).replace(tzinfo=None)
+
+
 def apply_due_date(invoice, vendor=None) -> None:
     """Set term days, term source and calculated due date on an Invoice row."""
     if vendor is None:

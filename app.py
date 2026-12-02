@@ -68,6 +68,9 @@ def create_app():
         from vim.gmail_tracking import init_gmail_tracking
         init_gmail_tracking(app)
 
+        from vim.outlook_tracking import init_outlook_tracking
+        init_outlook_tracking(app)
+
         # ----------------------------------------------------------------
         # RBAC context processor
         # Injects two helpers into every Jinja2 template:
@@ -116,6 +119,16 @@ def create_app():
             from vim.gmail.poller import start_poller
 
             start_poller(app)
+
+        outlook_polling = (os.getenv("OUTLOOK_POLLING") or "1").strip().lower()
+        if outlook_polling not in ("0", "false", "off"):
+            try:
+                from vim.outlook.poller import start_poller as start_outlook_poller
+
+                start_outlook_poller(app)
+            except Exception:
+                # Outlook ingest must never stop the app from starting.
+                logger.exception("[OUTLOOK] Could not start poller")
             
     return app
 

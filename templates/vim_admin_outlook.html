@@ -1,0 +1,190 @@
+{% extends 'admin_base.html' %}
+
+{% block title %} Outlook ingest {% endblock %}
+{% block page_sub %}Invoice attachments in this Microsoft 365 mailbox enter the same extraction flow as a manual upload{% endblock %}
+
+{% block content %}
+<div class="container" style="display:block; max-width:1100px; margin:0 auto;">
+    <div class="card" style="text-align:left;">
+        <h3>Outlook (Microsoft 365) → Cognira VIM</h3>
+        <p style="color:#666;">
+            Connect the work mailbox that receives vendor invoices. Cognira only
+            reads mail; it never sends, moves or deletes anything. Mail already in
+            the mailbox is not imported. Only messages that arrive
+            <strong>after you connect</strong> (or after you click
+            “Ignore older mail”) are classified and extracted.
+        </p>
+
+        {% if missing %}
+        <div class="alert alert-warning">
+            Add {% for name in missing %}<code>{{ name }}</code>{{ ", " if not loop.last }}{% endfor %}
+            to <code>.env</code>, then restart the server. These come from the
+            Entra ID app registration (ask IT). Its <strong>Web</strong> redirect URI must be:
+            <div style="margin-top:6px; font-family:monospace;">{{ redirect_uri }}</div>
+        </div>
+        {% endif %}
+
+        <p id="outlook-state">
+            {% if state == 'connected' %}
+                <strong>Connected as</strong> {{ account.Email or 'Outlook' }}
+                <span class="badge badge-approved">Connected</span>
+            {% elif state == 'paused' %}
+                <strong>Connected as</strong> {{ account.Email or 'Outlook' }}
+                <span class="badge badge-pending">Paused</span>
+            {% elif state == 'needs_reconnect' %}
+                <strong>Mailbox</strong> {{ account.Email or 'Outlook' }}
+                <span class="badge badge-failed">Needs reconnect</span>
+            {% else %}
+                <span class="badge badge-default">Not connected</span>
+                <span style="color:#666;">No mailbox connected.</span>
+            {% endif %}
+            {% if account and account.TokenJson %}
+            <br>
+            <span style="color:#666;">
+                Folder: {{ account.FolderName or 'Inbox' }}
+                · last check:
+                {{ account.LastSyncAt.strftime('%Y-%m-%d %H:%M:%S') if account.LastSyncAt else 'not yet' }}
+                · checks every {{ account.PollSeconds or 60 }}s (refresh this page to see a newer time)
+            </span>
+            {% endif %}
+        </p>
+
+        {% if state == 'needs_reconnect' %}
+        <div class="alert alert-danger" id="reconnect-reason">
+            <strong>Outlook ingest has stopped.</strong>
+            {{ account.LastError or 'Microsoft rejected the stored sign-in.' }}
+            <div style="margin-top:6px;">Click <strong>Reconnect Outlook</strong> and sign in as {{ account.Email or 'the same mailbox' }}.
+            Mail that arrived in the meantime will be processed.</div>
+        </div>
+        {% elif account and account.TokenJson and account.LastError %}
+        <div class="alert alert-warning">Last check: {{ account.LastError }}</div>
+        {% endif %}
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 24px;">
+            {% if not missing %}
+            <a class="button btn btn-primary" href="{{ url_for('admin_outlook_connect') }}">
+                {{ 'Reconnect Outlook' if account and account.TokenJson else 'Connect Outlook' }}
+            </a>
+            {% endif %}
+            {% if account and account.TokenJson %}
+                {% if state != 'needs_reconnect' %}
+                <form method="post" style="display:inline;">
+                    <input type="hidden" name="action" value="sync">
+                    <button class="button btn btn-secondary" type="submit">Sync now</button>
+                </form>
+                {% endif %}
+            <form method="post" style="display:inline;">
+                <input type="hidden" name="action" value="ignore_old">
+                <button class="button btn btn-secondary" type="submit">Ignore older mail</button>
+            </form>
+                {% if state == 'paused' %}
+                <form method="post" style="display:inline;">
+                    <input type="hidden" name="action" value="resume">
+                    <button class="button btn btn-secondary" type="submit">Resume</button>
+                </form>
+                {% elif state == 'connected' %}
+                <form method="post" style="display:inline;">
+                    <input type="hidden" name="action" value="pause">
+                    <button class="button btn btn-secondary" type="submit">Pause</button>
+                </form>
+                {% endif %}
+            <form method="post" style="display:inline;" onsubmit="return confirm('Disconnect this Outlook mailbox?');">
+                <input type="hidden" name="action" value="disconnect">
+                <button class="button btn btn-secondary" type="submit">Disconnect</button>
+            </form>
+            {% endif %}
+        </div>
+
+        {% if account and account.TokenJson %}
+        <form method="post">
+            <input type="hidden" name="action" value="save">
+            <div class="row">
+                <div class="col-md-4 mb-3">
+                    <label>Folder</label>
+                    {% if folders %}
+                    <select class="form-control" name="folder_id">
+                        <option value="" {{ 'selected' if not account.FolderId }}>Inbox (default)</option>
+                        {% for f in folders %}
+                        <option value="{{ f.id }}" {{ 'selected' if account.FolderId == f.id }}>{{ f.name }}</option>
+                        {% endfor %}
+                    </select>
+                    {% for f in folders %}
+                    <input type="hidden" name="folder_ids" value="{{ f.id }}">
+                    <input type="hidden" name="folder_names" value="{{ f.name }}">
+                    {% endfor %}
+                    {% else %}
+                    <div class="form-control" style="background:#f5f5f5;">{{ account.FolderName or 'Inbox' }}</div>
+                    <small style="color:#666;">{{ folder_error or 'Folders can be changed while connected.' }}</small>
+                    {% endif %}
+                </div>
+                <div class="col-md-5 mb-3">
+                    <label>Only these senders (optional)</label>
+                    <textarea class="form-control" name="sender_filter" rows="3"
+                              placeholder="billing@vendor-a.com&#10;ap@vendor-b.com">{{ senders }}</textarea>
+                    <small style="color:#666;">One address per line. Leave empty to accept every sender.</small>
+                </div>
+                <div class="col-md-3 mb-3">
+                    <label>Poll every (seconds)</label>
+                    <input type="number" class="form-control" name="poll_seconds" min="30" max="3600"
+                           value="{{ account.PollSeconds or 60 }}">
+                </div>
+            </div>
+            <button class="btn btn-success" type="submit">Save settings</button>
+        </form>
+        {% endif %}
+    </div>
+
+    <div class="card" style="text-align:left; margin-top:16px;">
+        <h4>Recent mailbox items</h4>
+        {% if messages %}
+        <div style="overflow-x:auto;">
+            <table class="table table-striped table-hover" id="outlook-recent">
+                <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>From</th>
+                        <th>Subject</th>
+                        <th>Files</th>
+                        <th>Status</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in messages %}
+                    <tr>
+                        <td>{{ row.CreatedDate.strftime('%Y-%m-%d %H:%M') if row.CreatedDate else '—' }}</td>
+                        <td>{{ row.FromAddress or '—' }}</td>
+                        <td>{{ row.Subject or '—' }}</td>
+                        <td>{{ row.AttachmentNames or '—' }}</td>
+                        <td>
+                            {% if row.Status == 'ingested' %}
+                                <span style="color:green;">Sent to extraction</span>
+                            {% elif row.Status == 'skipped' %}
+                                <span style="color:#666;">Skipped</span>
+                            {% elif row.Status == 'error' %}
+                                <span style="color:#b91c1c;">Error</span>
+                            {% else %}
+                                {{ row.Status }}
+                            {% endif %}
+                            {% if row.Detail %}
+                                <div style="color:#666; font-size:0.85em;">{{ row.Detail }}</div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if row.JobID %}
+                                <a href="{{ url_for('admin_invoice_upload_progress', job_id=row.JobID) }}">Job</a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p style="color:#888;">Nothing ingested yet. Connect Outlook, then send a test invoice to that mailbox.</p>
+        {% endif %}
+        <a class="button" href="{{ url_for('admin_invoice_upload') }}">Invoice Upload →</a>
+        <a class="button" href="{{ url_for('admin_activities') }}">← Command Center</a>
+    </div>
+</div>
+{% endblock %}

@@ -69,6 +69,16 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16v12H4z"/><path d="m8 12 3 3 5-6"/></svg>
                 Ingest outcomes
             </a>
+            <a class="nav-item {% if p.startswith('/admin/outlook') and not p.startswith('/admin/outlook-outcomes') %}active{% endif %}" href="{{ url_for('admin_outlook') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+                Outlook ingest
+            </a>
+            {% if outlook_tracking_enabled %}
+            <a class="nav-item {% if p.startswith('/admin/outlook-outcomes') %}active{% endif %}" href="{{ url_for('outlook_tracking.dashboard') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m8 12 3 3 5-6"/></svg>
+                Outlook outcomes
+            </a>
+            {% endif %}
             <a class="nav-item {% if p.startswith('/admin/invoice_extraction') %}active{% endif %}" href="{{ url_for('admin_invoice_extraction') }}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v6l4 2"/><circle cx="12" cy="14" r="7"/></svg>
                 Extraction

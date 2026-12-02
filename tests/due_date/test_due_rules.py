@@ -10,6 +10,7 @@ from vim.extraction.due_date import (
     apply_due_date,
     calculate_due,
     gmail_ms_to_ist,
+    graph_iso_to_ist,
     parse_terms,
     resolve_terms,
 )
@@ -83,6 +84,24 @@ def test_gmail_ms_crosses_midnight_into_ist():
 def test_gmail_ms_missing():
     assert gmail_ms_to_ist(None) is None
     assert gmail_ms_to_ist("0") is None
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-30T20:00:00Z",
+    "2026-11-30T20:00:00.1234567Z",
+    "2026-11-30T20:00:00+00:00",
+    "2026-11-30T20:00:00",
+])
+def test_graph_iso_crosses_midnight_into_ist(value):
+    ist = graph_iso_to_ist(value)
+    assert ist.replace(microsecond=0) == datetime(2026, 12, 1, 1, 30)
+    assert ist.tzinfo is None
+    assert ist.date() == date(2026, 12, 1)
+
+
+@pytest.mark.parametrize("value", [None, "", "not a date"])
+def test_graph_iso_missing_or_bad(value):
+    assert graph_iso_to_ist(value) is None
 
 
 class _Row:
