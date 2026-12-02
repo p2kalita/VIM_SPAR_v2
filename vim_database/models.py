@@ -158,7 +158,7 @@ class Invoice(db.Model):
     # Calculated due date = ReceivedDate + PaymentTermDays. DueDate above
     # stays the date printed on the invoice. See vim/extraction/due_date.py.
     ReceivedDate = db.Column(db.Date)
-    ReceivedSource = db.Column(db.String(10))      # gmail | upload
+    ReceivedSource = db.Column(db.String(10))      # gmail | outlook | upload
     PaymentTermDays = db.Column(db.Integer)
     PaymentTermSource = db.Column(db.String(10))   # invoice | vendor | default
     CalculatedDueDate = db.Column(db.Date)
@@ -654,7 +654,7 @@ class DocumentReceipt(db.Model):
     ReceiptID = db.Column(db.Integer, primary_key=True)
     StoredFileName = db.Column(db.String(255), nullable=False, unique=True, index=True)
     ReceivedAt = db.Column(db.DateTime, nullable=False)   # naive IST
-    Source = db.Column(db.String(10), nullable=False)     # gmail | upload
+    Source = db.Column(db.String(10), nullable=False)     # gmail | outlook | upload
     GmailMessageId = db.Column(db.String(64))
     CreatedDate = db.Column(db.DateTime, default=get_ist_now)
 
@@ -703,3 +703,51 @@ class GmailIngestedMessage(db.Model):
 
     def __repr__(self):
         return f"<GmailIngestedMessage {self.GmailMessageId} {self.Status}>"
+
+
+# -------------------------------
+# Outlook (Microsoft 365) inbox ingest
+# One connected mailbox, read with delegated Mail.Read. Attachments go into
+# the same extraction jobs as Gmail and manual upload. Messages are keyed by
+# internetMessageId, which (unlike the Graph id) survives moving the mail.
+# -------------------------------
+class OutlookAccount(db.Model):
+    __tablename__ = "outlook_account"
+
+    AccountID = db.Column(db.Integer, primary_key=True)
+    Email = db.Column(db.String(200))
+    TokenJson = db.Column(db.Text)                 # serialized MSAL token cache
+    Enabled = db.Column(db.Boolean, default=True)
+    NeedsReconnect = db.Column(db.Boolean, default=False)
+    FolderId = db.Column(db.String(255))           # None = Inbox
+    FolderName = db.Column(db.String(255))
+    SenderFilter = db.Column(db.String(1000))      # lower-case, one per line
+    PollSeconds = db.Column(db.Integer, default=60)
+    AfterReceivedAt = db.Column(db.String(30))     # ISO-8601 UTC watermark
+    LastSyncAt = db.Column(db.DateTime)
+    LastError = db.Column(db.String(500))
+    ConnectedAt = db.Column(db.DateTime)
+    ConnectedByUserID = db.Column(db.Integer)
+
+    def __repr__(self):
+        return f"<OutlookAccount {self.Email}>"
+
+
+class OutlookIngestedMessage(db.Model):
+    __tablename__ = "outlook_ingested_message"
+
+    IngestID = db.Column(db.Integer, primary_key=True)
+    InternetMessageId = db.Column(db.String(512), nullable=False, unique=True, index=True)
+    GraphMessageId = db.Column(db.String(255))
+    ConversationId = db.Column(db.String(255))
+    FromAddress = db.Column(db.String(255))
+    Subject = db.Column(db.String(500))
+    AttachmentNames = db.Column(db.String(1000))
+    JobID = db.Column(db.String(64))
+    Status = db.Column(db.String(30), nullable=False, default="ingested")
+    Detail = db.Column(db.String(500))
+    ReceivedAt = db.Column(db.String(30))          # ISO-8601 UTC from Graph
+    CreatedDate = db.Column(db.DateTime, default=get_ist_now)
+
+    def __repr__(self):
+        return f"<OutlookIngestedMessage {self.IngestID} {self.Status}>"

@@ -18,3 +18,4 @@ google-auth-httplib2
 langchain-google-genai
 tenacity
 pypdf
+msal

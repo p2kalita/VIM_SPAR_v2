@@ -218,3 +218,38 @@ def test_held_document_keeps_original_received_date(ctx, frozen_today):
     inv = _insert(_record(v, "s4_invoice.pdf"))
     assert inv.ReceivedDate == date(2026, 12, 1)
     assert inv.CalculatedDueDate == date(2026, 12, 31)
+
+
+# --------------------------------------------------------------------------
+# Outlook ingest (change add-outlook-ingest, task 2.2)
+# --------------------------------------------------------------------------
+def test_insert_uses_outlook_receipt_ist_date(ctx):
+    """Graph receivedDateTime 30-Nov 20:00 UTC is 01-Dec 01:30 IST."""
+    from vim.extraction.due_date import graph_iso_to_ist
+    from vim.extraction.receipts import SOURCE_OUTLOOK
+
+    v = f.vendor(term_days=30)
+    f.receipt("o1_invoice.pdf", graph_iso_to_ist("2026-11-30T20:00:00Z"), source=SOURCE_OUTLOOK)
+    inv = _insert(_record(v, "o1_invoice.pdf"))
+    assert inv.ReceivedDate == date(2026, 12, 1)
+    assert inv.ReceivedSource == "outlook"
+    assert inv.CalculatedDueDate == date(2026, 12, 31)
+
+
+def test_outlook_attachments_share_received_date(ctx):
+    from vim.extraction.due_date import graph_iso_to_ist
+    from vim.extraction.receipts import SOURCE_OUTLOOK, record_receipts
+
+    received = graph_iso_to_ist("2026-12-01T04:45:00Z")   # 10:15 IST
+    names = ["o2_a.pdf", "o2_b.pdf", "o2_c.pdf"]
+    record_receipts([Path("uploads/invoices") / n for n in names],
+                    source=SOURCE_OUTLOOK, received_at=received)
+
+    invoices = []
+    for i, name in enumerate(names):
+        v = f.vendor(name=f"Outlook Vendor {i}")
+        rec = _record(v, name)
+        rec["invoice_number"] = f"INV-O{i}"
+        invoices.append(_insert(rec))
+    assert {inv.ReceivedDate for inv in invoices} == {date(2026, 12, 1)}
+    assert {inv.ReceivedSource for inv in invoices} == {"outlook"}

@@ -947,6 +947,138 @@ def register_routes(app):
             flash(f"Could not finish Gmail connect: {e}", "danger")
         return redirect(url_for('admin_gmail'))
 
+    # ---------------- OUTLOOK (MICROSOFT 365) INBOX INGEST ----------------
+    @app.route('/admin/outlook', methods=['GET', 'POST'])
+    @admin_required
+    def admin_outlook():
+        from vim.outlook import service as outlook
+
+        account = outlook.get_account()
+        if request.method == 'POST':
+            action = (request.form.get('action') or '').strip()
+            if action == 'save':
+                folder_id = request.form.get('folder_id')
+                folder_name = None
+                if folder_id is not None:
+                    names = dict(zip(request.form.getlist('folder_ids'),
+                                     request.form.getlist('folder_names')))
+                    folder_name = names.get(folder_id)
+                try:
+                    outlook.save_settings(
+                        folder_id=folder_id,
+                        folder_name=folder_name,
+                        sender_filter=request.form.get('sender_filter'),
+                        poll_seconds=request.form.get('poll_seconds'),
+                    )
+                    flash("Outlook ingest settings saved.", "success")
+                except ValueError as e:
+                    flash(str(e), "danger")
+            elif action == 'pause':
+                outlook.set_enabled(False)
+                flash("Outlook ingest paused. New mail will not be processed until you resume.", "info")
+            elif action == 'resume':
+                outlook.set_enabled(True)
+                flash("Outlook ingest resumed. New invoice attachments will enter the extraction flow.", "success")
+            elif action == 'ignore_old':
+                outlook.ignore_mail_before_now()
+                flash("Mail already in the mailbox will be ignored. Only mail arriving from now on is processed.", "success")
+            elif action == 'disconnect':
+                outlook.disconnect_account()
+                flash("Outlook disconnected.", "success")
+            elif action == 'sync':
+                if not outlook.is_connected():
+                    flash("Connect Outlook first.", "warning")
+                else:
+                    from flask import current_app
+                    summary = outlook.sync_inbox(current_app._get_current_object())
+                    ingested = summary.get("ingested") or 0
+                    errors = summary.get("errors") or 0
+                    detail = summary.get("detail")
+                    if detail and ingested == 0:
+                        flash(detail, "info" if errors == 0 else "warning")
+                    else:
+                        flash(
+                            f"Outlook sync checked {summary.get('checked', 0)} message(s): "
+                            f"{ingested} sent to extraction, "
+                            f"{summary.get('skipped', 0)} skipped, "
+                            f"{errors} error(s).",
+                            "success" if errors == 0 else "warning",
+                        )
+            return redirect(url_for('admin_outlook'))
+
+        state = outlook.connection_state(account)
+        folders, folder_error = [], None
+        if state in (outlook.STATE_CONNECTED, outlook.STATE_PAUSED):
+            try:
+                folders = outlook.list_folders(account)
+            except Exception as e:
+                folder_error = outlook.friendly_sync_error(e)
+        return render_template(
+            'vim_admin_outlook.html',
+            account=account,
+            state=state,
+            missing=outlook.missing_settings(),
+            redirect_uri=outlook.redirect_uri_from_request(),
+            folders=folders,
+            folder_error=folder_error,
+            senders=(account.SenderFilter or "") if account else "",
+            messages=outlook.recent_messages(30),
+        )
+
+    @app.route('/admin/outlook/connect')
+    @admin_required
+    def admin_outlook_connect():
+        from vim.outlook import service as outlook
+
+        missing = outlook.missing_settings()
+        if missing:
+            flash(f"Add {', '.join(missing)} to .env, then restart the server.", "warning")
+            return redirect(url_for('admin_outlook'))
+        try:
+            redirect_uri = outlook.redirect_uri_from_request()
+            logger.info("[OUTLOOK] Starting sign-in with redirect_uri=%s", redirect_uri)
+            flow = outlook.build_auth_flow(redirect_uri)
+            # The cookie session is small: keep only what the callback needs.
+            session['outlook_auth_flow'] = {k: v for k, v in flow.items() if k != 'auth_uri'}
+            return redirect(flow['auth_uri'])
+        except Exception as e:
+            logger.error("[OUTLOOK] Could not start sign-in: %s", e, exc_info=True)
+            flash(f"Could not start Outlook connect: {e}", "danger")
+            return redirect(url_for('admin_outlook'))
+
+    @app.route('/admin/outlook/callback')
+    @admin_required
+    def admin_outlook_callback():
+        from vim.outlook import service as outlook
+
+        flow = session.pop('outlook_auth_flow', None)
+        try:
+            payload = outlook.complete_auth_flow(flow, request.args.to_dict())
+            _, resumed = outlook.save_connection(
+                payload["token_json"],
+                payload.get("email") or "",
+                user_id=session.get('user_id'),
+            )
+            if resumed:
+                flash(
+                    f"Reconnected {payload.get('email') or 'Outlook'}. Mail that arrived "
+                    "while it was disconnected will be processed on the next check.",
+                    "success",
+                )
+            else:
+                flash(
+                    f"Connected {payload.get('email') or 'Outlook'}. "
+                    "New invoice attachments will be processed automatically.",
+                    "success",
+                )
+        except outlook.OutlookConnectError as e:
+            logger.warning("[OUTLOOK] Sign-in not completed: %s", e)
+            flash(f"Outlook was not connected: {e}", "danger")
+        except Exception as e:
+            logger.error("[OUTLOOK] Sign-in callback failed: %s", e, exc_info=True)
+            flash(f"Could not finish Outlook connect: {e}", "danger")
+        return redirect(url_for('admin_outlook'))
+
 #     # ---------------- INTELLIGENT INVOICE UPLOAD ----------------
 #     @app.route('/admin/invoice_upload', methods=['GET', 'POST'])
 #     @admin_required

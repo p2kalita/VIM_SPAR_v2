@@ -1,5 +1,5 @@
 """
-When each staged file reached us (Gmail arrival or manual upload).
+When each staged file reached us (Gmail or Outlook arrival, or manual upload).
 
 Written right after staging and before the extraction job starts, so the
 invoice row created later - immediately, after a vendor hold, or on
@@ -17,6 +17,7 @@ from vim_logger import get_logger
 logger = get_logger("vim.extraction.receipts")
 
 SOURCE_GMAIL = "gmail"
+SOURCE_OUTLOOK = "outlook"
 SOURCE_UPLOAD = "upload"
 
 
