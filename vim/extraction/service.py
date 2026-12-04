@@ -521,6 +521,7 @@ def persist_approved_vendor(
     user_id=None,
     *,
     skip_invoice_check: bool = False,
+    vendor_name: str | None = None,
 ) -> dict:
     """
     Register the vendor the admin approved and save the already-extracted invoice.
@@ -529,6 +530,8 @@ def persist_approved_vendor(
     Unless skip_invoice_check is set (admin already overrode a not-invoice
     verdict), classify the document first. A non-invoice is held for a
     proceed/stop decision and the vendor is not created yet.
+
+    vendor_name replaces the extracted name when the admin corrected it.
     """
     from vim.extraction.json_store import find_by_stored_name
 
@@ -537,6 +540,11 @@ def persist_approved_vendor(
     if record is None:
         logger.error("[VENDOR-APPROVE] No enriched.json record found for '%s'", stored_file_name)
         raise ValueError("Extracted data for that upload is no longer available.")
+
+    if vendor_name:
+        record["vendor_name"] = vendor_name
+        for stale in ("_incomplete_reason", "_missing_fields", "_db_error"):
+            record.pop(stale, None)
 
     saved_path = resolve_pending_upload(stored_file_name)
     if saved_path is None:

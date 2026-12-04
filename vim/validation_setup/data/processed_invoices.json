@@ -22,5 +22,11 @@
         "invoice_number": "00937032-1",
         "vendor_id": 6,
         "processed_at": "2026-11-30T14:03:08.756778"
+    },
+    {
+        "invoice_id": 8,
+        "invoice_number": "PS-INV106056",
+        "vendor_id": 8,
+        "processed_at": "2026-12-04T13:54:44.425549"
     }
 ]
