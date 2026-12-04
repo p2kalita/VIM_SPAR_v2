@@ -1,0 +1,92 @@
+{% extends 'admin_base.html' %}
+
+{% block title %} OneDrive ingest {% endblock %}
+{% block page_sub %}Invoice files in the synced OneDrive folder enter the same extraction flow as a manual upload{% endblock %}
+
+{% block content %}
+{% set badges = {'Processed': 'badge-approved', 'Pending': 'badge-pending', 'In progress': 'badge-pending', 'No invoice': 'badge-failed'} %}
+<div class="container" style="display:block; max-width:1100px; margin:0 auto;">
+    <div class="card" style="text-align:left;">
+        <h3>OneDrive folder → Cognira VIM</h3>
+        <p style="color:#666;">
+            New invoice files in this folder are imported once. Cognira only reads
+            the folder; it never moves, changes or deletes anything in it.
+        </p>
+
+        {% if not folder %}
+        <div class="alert alert-warning">
+            OneDrive ingest is off. To turn it on, set <code>ONEDRIVE_FOLDER</code>
+            in <code>.env</code> to the full path of the synced folder.
+        </div>
+        {% else %}
+        <p>
+            <strong>Folder</strong> {{ folder }}<br>
+            <span style="color:#666;">
+                Last check: {{ last.at.strftime('%Y-%m-%d %H:%M:%S') if last else 'not yet' }}
+                {% if last and not last.error %}
+                · {{ last.ingested }} imported, {{ last.skipped }} skipped, {{ last.waiting|length }} waiting
+                {% endif %}
+                · checks every {{ poll_seconds }}s
+            </span>
+        </p>
+        {% if not folder_ok %}
+        <div class="alert alert-danger">
+            This folder cannot be read. Check the path, and that OneDrive is running
+            and signed in on the machine that runs VIM.
+        </div>
+        {% elif last and last.error %}
+        <div class="alert alert-warning">Last check: {{ last.error }}</div>
+        {% endif %}
+        <form method="post">
+            <button class="button btn btn-primary" type="submit">Check now</button>
+        </form>
+        {% endif %}
+    </div>
+
+    {% if folder and last and last.waiting %}
+    <div class="card" style="text-align:left; margin-top:16px;">
+        <h4>Waiting</h4>
+        <p style="color:#666;">These files are tried again at the next check.</p>
+        <ul>
+            {% for name, reason in last.waiting %}
+            <li>{{ name }} <span style="color:#666;">{{ reason }}</span></li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <div class="card" style="text-align:left; margin-top:16px;">
+        <h4>Recent files</h4>
+        {% if files %}
+        <div style="overflow-x:auto;">
+            <table class="table table-striped table-hover">
+                <thead><tr><th>Imported</th><th>File</th><th>Outcome</th></tr></thead>
+                <tbody>
+                    {% for item in files %}
+                    <tr>
+                        <td style="white-space:nowrap;">{{ item.file.CreatedDate.strftime('%Y-%m-%d %H:%M') }}</td>
+                        <td>{{ item.file.FileName }}</td>
+                        <td>
+                            <span class="badge {{ badges.get(item.label, 'badge-default') }}">{{ item.label }}</span>
+                            {% if item.invoice_id %}
+                            <a href="{{ url_for('admin_invoice_view', invoice_id=item.invoice_id) }}">Invoice #{{ item.invoice_id }}</a>
+                            {% elif item.rejection_id %}
+                            <a href="{{ url_for('admin_rejected_document_detail', rejection_id=item.rejection_id) }}">{{ 'Resolve' if item.can_resolve else 'Open document' }}</a>
+                            {% endif %}
+                            {% if item.detail %}
+                            <div style="color:#666; font-size:0.85em;">{{ item.detail }}</div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p style="color:#888;">Nothing imported yet.</p>
+        {% endif %}
+        <a class="button" href="{{ url_for('admin_invoice_upload') }}">Invoice Upload →</a>
+        <a class="button" href="{{ url_for('admin_activities') }}">← Command Center</a>
+    </div>
+</div>
+{% endblock %}

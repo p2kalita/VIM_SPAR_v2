@@ -129,6 +129,14 @@ def create_app():
             except Exception:
                 # Outlook ingest must never stop the app from starting.
                 logger.exception("[OUTLOOK] Could not start poller")
+
+        try:
+            from vim.onedrive.poller import start_poller as start_onedrive_poller
+
+            start_onedrive_poller(app)
+        except Exception:
+            # OneDrive ingest must never stop the app from starting.
+            logger.exception("[ONEDRIVE] Could not start poller")
             
     return app
 

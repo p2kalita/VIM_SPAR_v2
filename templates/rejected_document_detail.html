@@ -6,6 +6,49 @@
 <div class="container" style="display:block; max-width:960px; margin:0 auto;">
     <div class="card" style="text-align:left;">
         <h3>{{ row.FileName }}</h3>
+        {% if has_file %}
+        <p><a href="{{ url_for('admin_rejected_document_file', rejection_id=row.RejectionID) }}" target="_blank">Open original file</a></p>
+        {% endif %}
+
+        {% if action %}
+        <div style="border:1px solid #ddd; border-radius:8px; padding:16px; margin-bottom:16px;">
+            <h4>Resolve</h4>
+            {% if duplicate %}
+            <div class="alert alert-warning">
+                An invoice with number {{ row.InvoiceNumber }} already exists:
+                <a href="{{ url_for('admin_invoice_view', invoice_id=duplicate.InvoiceID) }}" target="_blank">invoice #{{ duplicate.InvoiceID }}</a>.
+                This may be a duplicate.
+            </div>
+            {% endif %}
+
+            {% if action == 'vendor' %}
+            <form method="post" action="{{ url_for('admin_rejected_document_resolve', rejection_id=row.RejectionID) }}"
+                  onsubmit="this.querySelector('button').disabled = true;">
+                <input type="hidden" name="action" value="vendor">
+                <label for="vendor_name">Vendor name</label>
+                <input class="form-control" id="vendor_name" name="vendor_name" list="vendor-names"
+                       maxlength="100" required value="{{ row.VendorName or '' }}">
+                <datalist id="vendor-names">
+                    {% for name in vendor_names %}<option value="{{ name }}"></option>{% endfor %}
+                </datalist>
+                <small style="color:#666;">Choose a registered vendor, or keep a new name to register it.</small><br>
+                <button class="btn btn-primary btn-sm" type="submit" style="margin-top:8px;">Save invoice &amp; validate</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('admin_rejected_document_resolve', rejection_id=row.RejectionID) }}"
+                  onsubmit="if (!confirm('Process this document as an invoice?')) return false; var b = this.querySelector('button'); b.disabled = true; b.textContent = 'Extracting, this can take a minute...';">
+                <input type="hidden" name="action" value="process">
+                <button class="btn btn-primary btn-sm" type="submit">Process as invoice anyway</button>
+            </form>
+            {% endif %}
+
+            <form method="post" action="{{ url_for('admin_rejected_document_resolve', rejection_id=row.RejectionID) }}"
+                  style="margin-top:8px;" onsubmit="return confirm('Stop this document? No invoice will be created.');">
+                <input type="hidden" name="action" value="stop">
+                <button class="btn btn-secondary btn-sm" type="submit">Stop</button>
+            </form>
+        </div>
+        {% endif %}
         <table class="table table-sm">
             <tbody>
                 <tr><th style="width:220px;">Reason</th>

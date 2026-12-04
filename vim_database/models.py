@@ -158,7 +158,7 @@ class Invoice(db.Model):
     # Calculated due date = ReceivedDate + PaymentTermDays. DueDate above
     # stays the date printed on the invoice. See vim/extraction/due_date.py.
     ReceivedDate = db.Column(db.Date)
-    ReceivedSource = db.Column(db.String(10))      # gmail | outlook | upload
+    ReceivedSource = db.Column(db.String(10))      # gmail | outlook | onedrive | upload
     PaymentTermDays = db.Column(db.Integer)
     PaymentTermSource = db.Column(db.String(10))   # invoice | vendor | default
     CalculatedDueDate = db.Column(db.Date)
@@ -654,7 +654,7 @@ class DocumentReceipt(db.Model):
     ReceiptID = db.Column(db.Integer, primary_key=True)
     StoredFileName = db.Column(db.String(255), nullable=False, unique=True, index=True)
     ReceivedAt = db.Column(db.DateTime, nullable=False)   # naive IST
-    Source = db.Column(db.String(10), nullable=False)     # gmail | outlook | upload
+    Source = db.Column(db.String(10), nullable=False)     # gmail | outlook | onedrive | upload
     GmailMessageId = db.Column(db.String(64))
     CreatedDate = db.Column(db.DateTime, default=get_ist_now)
 
@@ -751,3 +751,25 @@ class OutlookIngestedMessage(db.Model):
 
     def __repr__(self):
         return f"<OutlookIngestedMessage {self.IngestID} {self.Status}>"
+
+
+# -------------------------------
+# OneDrive folder ingest
+# One row per file seen in the synced folder, so each is imported once.
+# StoredFileName / StoragePath point at VIM's own copy of the file.
+# -------------------------------
+class OneDriveIngestedFile(db.Model):
+    __tablename__ = "onedrive_ingested_file"
+
+    IngestID = db.Column(db.Integer, primary_key=True)
+    FileName = db.Column(db.String(255), nullable=False, unique=True, index=True)
+    ContentHash = db.Column(db.String(64), index=True)   # SHA-256; None when too large to read
+    StoredFileName = db.Column(db.String(255))
+    StoragePath = db.Column(db.String(500))
+    JobID = db.Column(db.String(64))
+    Status = db.Column(db.String(30), nullable=False, default="ingested")   # ingested | skipped
+    Detail = db.Column(db.String(500))
+    CreatedDate = db.Column(db.DateTime, default=get_ist_now)
+
+    def __repr__(self):
+        return f"<OneDriveIngestedFile {self.FileName} {self.Status}>"

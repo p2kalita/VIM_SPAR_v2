@@ -64,7 +64,7 @@
                                 </td>
                                 <td>
                                     <a href="{{ url_for('admin_rejected_document_detail', rejection_id=row.RejectionID) }}">
-                                        View
+                                        {{ 'Resolve' if row.Decision == 'pending' else 'View' }}
                                     </a>
                                 </td>
                             </tr>

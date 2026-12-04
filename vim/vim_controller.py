@@ -1079,6 +1079,35 @@ def register_routes(app):
             flash(f"Could not finish Outlook connect: {e}", "danger")
         return redirect(url_for('admin_outlook'))
 
+    # ---------------- ONEDRIVE FOLDER INGEST ----------------
+    @app.route('/admin/onedrive', methods=['GET', 'POST'])
+    @admin_required
+    def admin_onedrive():
+        from vim.onedrive import service as onedrive
+
+        if request.method == 'POST':
+            from flask import current_app
+            result = onedrive.check_folder(current_app._get_current_object())
+            if result["error"]:
+                flash(result["error"], "warning")
+            else:
+                flash(
+                    f"Checked the folder: {result['ingested']} sent to extraction, "
+                    f"{result['skipped']} skipped, {len(result['waiting'])} waiting.",
+                    "success",
+                )
+            return redirect(url_for('admin_onedrive'))
+
+        folder = onedrive.configured_folder()
+        return render_template(
+            'vim_admin_onedrive.html',
+            folder=folder,
+            folder_ok=bool(folder and folder.is_dir()),
+            poll_seconds=onedrive.poll_seconds(),
+            last=onedrive.last_check(),
+            files=onedrive.recent_files(),
+        )
+
 #     # ---------------- INTELLIGENT INVOICE UPLOAD ----------------
 #     @app.route('/admin/invoice_upload', methods=['GET', 'POST'])
 #     @admin_required
@@ -1728,6 +1757,16 @@ def register_routes(app):
             flash("That upload is no longer awaiting a vendor decision.", "warning")
             return redirect(url_for('admin_invoice_upload'))
 
+        # It may have been resolved from its Rejected Documents page meanwhile.
+        from vim.extraction.resolve import is_open
+        held = RejectedDocument.query.filter_by(StoredFileName=stored_name).first()
+        if held is not None and not is_open(held):
+            session['pending_new_vendor'] = [
+                p for p in pending if p.get('stored_file_name') != stored_name
+            ]
+            flash("That document has already been decided.", "warning")
+            return redirect(url_for('admin_invoice_upload'))
+
         original_name = entry.get('file_name') or stored_name
         vendor_name = entry.get('vendor_name') or 'this vendor'
 
@@ -2015,7 +2054,16 @@ def register_routes(app):
             flash("Rejected document not found.", "warning")
             return redirect(url_for('admin_rejected_documents'))
 
+        from vim.extraction.resolve import continue_action
+        from vim.extraction.service import resolve_pending_upload
+        from vim.extraction.vendors import registered_vendor_names
+        from vim_database.models import Invoice
+
         payload = row.ExtractedJson or {}
+        action = continue_action(row)
+        duplicate = None
+        if action and row.InvoiceNumber:
+            duplicate = Invoice.query.filter_by(InvoiceNumber=row.InvoiceNumber).first()
         return render_template(
             'rejected_document_detail.html',
             row=row,
@@ -2023,7 +2071,53 @@ def register_routes(app):
             payload_json=json.dumps(payload, indent=2, default=str),
             reason_label=reason_label,
             decision_label=decision_label,
+            action=action,
+            duplicate=duplicate,
+            has_file=resolve_pending_upload(row.StoredFileName) is not None,
+            vendor_names=registered_vendor_names() if action == 'vendor' else [],
         )
+
+    @app.route('/admin/rejected_documents/<int:rejection_id>/resolve', methods=['POST'])
+    @admin_required
+    def admin_rejected_document_resolve(rejection_id):
+        from vim.extraction.resolve import resolve
+
+        outcome = resolve(
+            rejection_id,
+            request.form.get('action') or '',
+            vendor_name=request.form.get('vendor_name') or '',
+            user_id=session.get('user_id'),
+        )
+        flash(outcome.message, outcome.level)
+        if outcome.invoice_id is None:
+            return redirect(url_for('admin_rejected_document_detail', rejection_id=rejection_id))
+        session['current_invoice_ids'] = [outcome.invoice_id]
+        return redirect(url_for('admin_invoice_validation'))
+
+    @app.route('/admin/rejected_documents/<int:rejection_id>/file', methods=['GET'])
+    @admin_required
+    def admin_rejected_document_file(rejection_id):
+        from io import BytesIO
+        from flask import send_file
+        from vim.extraction import config as extraction_config
+        from vim.extraction.service import resolve_pending_upload
+
+        row = db.session.get(RejectedDocument, rejection_id)
+        path = resolve_pending_upload(row.StoredFileName) if row else None
+        if path is None:
+            return Response("File not found.", status=404, mimetype='text/plain')
+
+        # Only PDF and images open in the browser: an HTML upload must not run here.
+        ext = path.suffix.lower()
+        inline = ext == '.pdf' or ext in extraction_config.IMAGE_EXTENSIONS
+        response = send_file(
+            BytesIO(path.read_bytes()),   # from memory: Windows locks open files
+            mimetype=mimetypes.guess_type(path.name)[0] or 'application/octet-stream',
+            as_attachment=not inline,
+            download_name=row.FileName,
+        )
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
 
 
     # ---------------- INVOICE VALIDATION ----------------
