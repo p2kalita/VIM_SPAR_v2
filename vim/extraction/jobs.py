@@ -46,16 +46,22 @@ def create_job(saved_files: list[tuple]) -> str:
             "finished": 0,
             "created_at": time.time(),
             "completed_at": None,
+            "started": False,
+            "validating": False,
             "files": [
                 {
                     "file_name": name,
+                    "stored_file_name": Path(path).name,
+                    "source": None,
                     "status": "queued",
+                    "step": None,
                     "detail": None,
+                    "invoice_id": None,
                     "started_at": None,
                     "finished_at": None,
                     "elapsed_seconds": None,
                 }
-                for _, name in saved_files
+                for path, name in saved_files
             ],
             "results": [],
         }
@@ -67,6 +73,12 @@ def get_job(job_id: str) -> dict | None:
     with _lock:
         job = _jobs.get(job_id)
         return _snapshot(job) if job else None
+
+
+def started_jobs() -> list[dict]:
+    """Every job that has begun running and is still kept, oldest first."""
+    with _lock:
+        return [_snapshot(job) for job in _jobs.values() if job["started"]]
 
 
 def get_last_completed_invoice_ids() -> list[int]:
@@ -109,7 +121,38 @@ def start_job(app, job_id: str, saved_files: list[tuple]) -> None:
     thread.start()
 
 
+def _mark_started(app, job_id: str) -> None:
+    """Note where each file came from, then show the job as running."""
+    job = get_job(job_id)
+    if not job:
+        return
+    sources = {}
+    try:
+        from vim.extraction.receipts import find_receipt
+
+        with app.app_context():
+            for entry in job["files"]:
+                receipt = find_receipt(entry["stored_file_name"])
+                sources[entry["stored_file_name"]] = receipt.Source if receipt else None
+    except Exception:
+        logger.exception("[JOBS] Could not look up file sources")
+    with _lock:
+        live = _jobs.get(job_id)
+        if live:
+            for entry in live["files"]:
+                entry["source"] = sources.get(entry["stored_file_name"])
+            live["started"] = True
+
+
+def _set_step(job_id: str, index: int, step: str) -> None:
+    with _lock:
+        job = _jobs.get(job_id)
+        if job:
+            job["files"][index]["step"] = step
+
+
 def _run_job(app, job_id: str, saved_files: list[tuple]) -> None:
+    _mark_started(app, job_id)
     try:
         with ThreadPoolExecutor(max_workers=MAX_PARALLEL_FILES) as pool:
             for index, (saved_path, original_name) in enumerate(saved_files):
@@ -131,7 +174,10 @@ def _process_one(app, job_id, index, saved_path, original_name) -> None:
             from vim_database.database import db
 
             try:
-                record = process_saved_file(saved_path, original_name)
+                record = process_saved_file(
+                    saved_path, original_name,
+                    on_step=lambda step: _set_step(job_id, index, step),
+                )
             finally:
                 db.session.remove()
 
@@ -177,6 +223,7 @@ def _update_file(job_id, index, *, status, detail=None, record=None) -> None:
                 entry["_counted"] = True
                 job["finished"] += 1
             if record is not None:
+                entry["invoice_id"] = record.get("invoice_id")
                 record["_elapsed_seconds"] = entry["elapsed_seconds"]
                 job["results"].append(record)
 
@@ -188,10 +235,10 @@ def _finish_job(app, job_id: str) -> None:
         if not job:
             return
         results = list(job["results"])
-
-    invoice_ids = list(dict.fromkeys(
-        int(r["invoice_id"]) for r in results if r.get("invoice_id") is not None
-    ))
+        invoice_ids = list(dict.fromkeys(
+            int(r["invoice_id"]) for r in results if r.get("invoice_id") is not None
+        ))
+        job["validating"] = bool(invoice_ids)
 
     validation_error = None
     if invoice_ids:
@@ -212,6 +259,7 @@ def _finish_job(app, job_id: str) -> None:
         if not job:
             return
         job["status"] = "complete"
+        job["validating"] = False
         job["completed_at"] = time.time()
         job["elapsed_seconds"] = round(job["completed_at"] - job["created_at"], 1)
         job["invoice_ids"] = invoice_ids

@@ -1,0 +1,138 @@
+{# Background activity window, bottom right of every admin page. Data: vim/extraction/activity.py #}
+<style>
+  #activity { position: fixed; right: 16px; bottom: 16px; z-index: 22; width: min(360px, calc(100vw - 32px));
+              background: #fff; color: #1f2937; border: 1px solid #e5e7eb; border-radius: 12px;
+              box-shadow: 0 10px 30px rgba(7, 11, 22, 0.22); font-size: 14px; overflow: hidden; }
+  #activity[hidden], #activity.min .act-list { display: none; }
+  #activity .act-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 14px; background: #0f172a; color: #fff; }
+  #activity .act-title { flex: 1; font-weight: 600; }
+  #activity .act-head button { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+  #activity .act-head button:hover { background: rgba(255, 255, 255, 0.16); }
+  #activity .act-list { max-height: min(320px, 50vh); overflow-y: auto; }
+  #activity .act-item { display: flex; gap: 10px; padding: 10px 14px; border-top: 1px solid #f1f5f9; }
+  #activity .act-icon { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; text-align: center; font-size: 12px; font-weight: 700; line-height: 18px; color: #fff; }
+  #activity .running .act-icon { border: 2px solid #c7d2fe; border-top-color: #4f46e5; animation: act-spin 0.9s linear infinite; }
+  #activity .done .act-icon { background: #15803d; }
+  #activity .problem .act-icon { background: #b45309; }
+  #activity .act-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #activity .act-name { font-weight: 600; }
+  #activity .act-meta { color: #64748b; font-size: 12px; }
+  #activity .act-body a { font-weight: 600; margin-left: 6px; }
+  @keyframes act-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #activity .running .act-icon { animation-duration: 4s; } }
+</style>
+
+<div id="activity" role="region" aria-label="Background activity" hidden>
+  <div class="act-head">
+    <span class="act-title" role="status"></span>
+    <button type="button" class="act-min"></button>
+    <button type="button" class="act-close" aria-label="Close" title="Close">&times;</button>
+  </div>
+  <div class="act-list"></div>
+</div>
+
+<script>
+(function () {
+  const box = document.getElementById("activity");
+  const list = box.querySelector(".act-list");
+  const title = box.querySelector(".act-title");
+  const minButton = box.querySelector(".act-min");
+  let items = [], timer = null, busy = false, stopped = false;
+
+  function load(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; }
+  }
+  function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* private browsing */ }
+  }
+  const closedKeys = () => load("vim-activity-closed", []);
+  const visible = () => {
+    const closed = new Set(closedKeys());
+    const order = ["problem", "running", "done"];   // what needs a person comes first
+    return items.filter(i => !closed.has(i.id + ":" + i.kind))
+                .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  };
+
+  // File names and reasons come from outside senders: always text, never HTML.
+  function add(parent, tag, className, text) {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+
+  function heading(shown) {
+    const count = kind => shown.filter(i => i.kind === kind).length;
+    const running = count("running"), problems = count("problem");
+    if (running) return "Processing " + running + (running === 1 ? " file" : " files");
+    if (problems) return problems + (problems === 1 ? " file needs" : " files need") + " attention";
+    return "Finished";
+  }
+
+  function render() {
+    const shown = visible();
+    const minimised = load("vim-activity-min", false);
+    box.hidden = !shown.length;
+    box.classList.toggle("min", minimised);
+    minButton.textContent = minimised ? "+" : "–";
+    minButton.title = minimised ? "Show details" : "Minimise";
+    minButton.setAttribute("aria-label", minButton.title);
+    const text = heading(shown);
+    if (title.textContent !== text) title.textContent = text;   // announced only when it changes
+
+    list.replaceChildren(...shown.map(item => {
+      const row = document.createElement("div");
+      row.className = "act-item " + item.kind;
+      add(row, "span", "act-icon", { done: "✓", problem: "!" }[item.kind] || "");
+      const body = add(row, "div", "act-body", "");
+      add(body, "div", "act-name", item.name);
+      const line = add(body, "div", "act-text", item.text);
+      if (item.link) {
+        const link = add(line, "a", "", item.link.text);
+        link.href = item.link.url;
+        if (item.link.new_tab) { link.target = "_blank"; link.rel = "noopener"; }
+      }
+      const meta = [item.source, item.seconds === null ? "" : item.seconds + "s"].filter(Boolean).join(" · ");
+      if (meta) add(body, "div", "act-meta", meta);
+      return row;
+    }));
+    // Other bottom-right messages sit above the window.
+    document.documentElement.style.setProperty(
+      "--activity-height", box.hidden ? "0px" : (box.offsetHeight + 8) + "px");
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    if (busy || stopped || document.hidden) return;
+    busy = true;
+    try {
+      const response = await fetch("/admin/activity", { headers: { Accept: "application/json" } });
+      if (response.status >= 400 && response.status < 500) {   // signed out, or no permission
+        stopped = true;
+        items = [];
+      } else if (response.ok) {
+        items = (await response.json()).items;
+        const ids = new Set(items.map(i => i.id));
+        save("vim-activity-closed", closedKeys().filter(k => ids.has(k.split(":")[0])));
+      }
+      render();
+    } catch (e) { /* VIM is restarting: try again */ }
+    busy = false;
+    if (!stopped) timer = setTimeout(poll, items.some(i => i.kind === "running") ? 3000 : 8000);
+  }
+
+  minButton.addEventListener("click", () => {
+    save("vim-activity-min", !load("vim-activity-min", false));
+    render();
+  });
+  box.querySelector(".act-close").addEventListener("click", () => {
+    const keys = visible().flatMap(i =>
+      i.kind === "running" ? [i.id + ":running", i.id + ":done"] : [i.id + ":" + i.kind]);
+    save("vim-activity-closed", [...new Set([...closedKeys(), ...keys])]);
+    render();
+  });
+  document.addEventListener("visibilitychange", poll);
+  poll();
+})();
+</script>

@@ -69,7 +69,7 @@
                         <td>
                             <span class="badge {{ badges.get(item.label, 'badge-default') }}">{{ item.label }}</span>
                             {% if item.invoice_id %}
-                            <a href="{{ url_for('admin_invoice_view', invoice_id=item.invoice_id) }}">Invoice #{{ item.invoice_id }}</a>
+                            <a href="{{ url_for('admin_invoice_view', invoice_id=item.invoice_id) }}" target="_blank" rel="noopener">Invoice #{{ item.invoice_id }}</a>
                             {% elif item.rejection_id %}
                             <a href="{{ url_for('admin_rejected_document_detail', rejection_id=item.rejection_id) }}">{{ 'Resolve' if item.can_resolve else 'Open document' }}</a>
                             {% endif %}

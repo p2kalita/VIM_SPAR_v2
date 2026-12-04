@@ -178,6 +178,9 @@
     if (backdrop) backdrop.addEventListener("click", closeNav);
   });
 </script>
+{% if can(Permission.USER_MANAGE) and request.endpoint != 'admin_invoice_upload_progress' %}
+{% include '_activity_window.html' %}
+{% endif %}
 {% block extra_js %}{% endblock %}
 </body>
 </html>
