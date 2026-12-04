@@ -1079,6 +1079,18 @@ def register_routes(app):
             flash(f"Could not finish Outlook connect: {e}", "danger")
         return redirect(url_for('admin_outlook'))
 
+    # ---------------- BACKGROUND ACTIVITY (polled by the activity window) ----------------
+    @app.route('/admin/activity', methods=['GET'])
+    def admin_activity():
+        # Not admin_required: that leaves a flash message on every refused poll.
+        if 'user_id' not in session or not has_permission(session.get('role', ''), Permission.USER_MANAGE):
+            return jsonify({"error": "forbidden"}), 403
+        from vim.extraction.activity import current_items
+
+        response = jsonify({"items": current_items()})
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
     # ---------------- ONEDRIVE FOLDER INGEST ----------------
     @app.route('/admin/onedrive', methods=['GET', 'POST'])
     @admin_required

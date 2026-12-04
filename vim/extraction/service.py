@@ -287,12 +287,14 @@ def process_saved_file(
     original_name: str,
     *,
     skip_invoice_check: bool = False,
+    on_step=None,
 ) -> dict:
     """
     Run the pipeline on a file already saved to the upload directory.
  
     Set skip_invoice_check to resume a document the classifier rejected,
-    after the user chose to proceed anyway.
+    after the user chose to proceed anyway. on_step is called with the name
+    of each step as it starts.
     """
     from vim.extraction.json_store import upsert_record
  
@@ -302,6 +304,8 @@ def process_saved_file(
     def _log(step: str) -> None:
         elapsed = time.perf_counter() - started
         logger.info("[PIPELINE] '%s' | %s (%.1fs)", original_name, step, elapsed)
+        if on_step:
+            on_step(step)
 
     is_image = saved_path.suffix.lower() in config.IMAGE_EXTENSIONS
     raw_text = ""
